@@ -12,7 +12,7 @@ import scipy
 
 
 #LOOCV METHOD
-def E_func(eps, centers, values, kernel, interpolator):
+def E_func(eps, smoothing, centers, values, kernel, interpolator):
     #O(N³) so scales poorly with number of points
     N_pts = np.shape(centers)[0]
     L= np.shape(centers)[1]
@@ -23,7 +23,7 @@ def E_func(eps, centers, values, kernel, interpolator):
         b_used = np.vstack((values[:i,:],values[i+1:,:]))
         rbf_trial = interpolator(r_used,b_used, kernel=kernel,
                     epsilon=eps,
-                    smoothing=0.0
+                    smoothing=smoothing
                     )
         
         B_recon_rbf = rbf_trial(centers[i][None, :])[0]
@@ -47,9 +47,10 @@ def find_eps(centers, values, kernel, interpolator, style = "log", start = -8, e
     
     min_eps = 1
     min = 1
+    smoothing = 1
     for i in slots:
         
-        res = E_func(i,centers, values, kernel, interpolator)
+        res = E_func(i,smoothing, centers, values, kernel, interpolator)
         
         #print(res)
         if res< min:
@@ -57,28 +58,32 @@ def find_eps(centers, values, kernel, interpolator, style = "log", start = -8, e
             min_eps = i
     return min_eps, min
 
-def find_eps_LOSO(centers, values, groups, kernel, interpolator = RBFInterpolator, eps_start = -9, eps_end = -5, eps_num = 100):
+def find_LOSO(var, centers, values, groups, kernel, interpolator = RBFInterpolator, start = -9, end = -5, num = 100):
     centers = np.asarray(centers)
     values = np.asarray(values)
     groups = np.asarray(groups)
     folds = [(np.nonzero(groups == g)[0], np.nonzero(groups !=g)[0]) for g in np.unique(groups)]
 
-    eps_grid = np.logspace(eps_start,eps_end, eps_num)
+    grid = np.logspace(start,end, num)
     best = None
-    for eps in eps_grid:
+    for v in grid:
         total_sq = 0.0
         for hold_idx, train_idx in folds:
-            interp = interpolator(centers[train_idx], values[train_idx], epsilon=eps, kernel = kernel)
+            if var == "eps": 
+                interp = interpolator(centers[train_idx], values[train_idx], epsilon=v, kernel = kernel, smoothing = 1, degree = 1)
+            
             pred = interp(centers[hold_idx])
             total_sq += np.sum((pred-values[hold_idx])**2)
 
         if best is None or total_sq < best[1]:
-            best = (eps, total_sq)
-    eps, total_sq = best
-    return eps, total_sq
+            best = (v, total_sq)
+    v, total_sq = best
+    return v, total_sq
 
 #MAIN RBF reconstruction function 
-def RBF_missing_data(df, sc_names, missing_sc = None, eps_method = "neighbour", kernel = "multiquadric", interpolator = RBFInterpolator):
+def RBF_missing_data(df, sc_names, field = "B", missing_sc = None, eps_method = "neighbour", 
+                     kernel = "multiquadric", interpolator = RBFInterpolator, smoothing = 1, find_smoothing = False
+                     , centers= None, values = None):
     #Modify to select only sc that aren't in missing_sc then just same things as below: 
 
     if missing_sc is None:
@@ -87,10 +92,15 @@ def RBF_missing_data(df, sc_names, missing_sc = None, eps_method = "neighbour", 
         included_sc = [sc for sc in sc_names if sc not in missing_sc]
 
     included_pos_cols = sum([[f"{sc}_pos_x", f"{sc}_pos_y", f"{sc}_pos_z"] for sc in included_sc], [])
-    included_B_cols = sum([[f"{sc}_vg_B_x", f"{sc}_vg_B_y", f"{sc}_vg_B_z"] for sc in included_sc], [])
-
+    if field == "B":
+        included_field_cols = sum([[f"{sc}_vg_B_x", f"{sc}_vg_B_y", f"{sc}_vg_B_z"] for sc in included_sc], [])
+    elif field == "V": 
+        included_field_cols = sum([[f"vg_v_x_point{sc[2]}", f"vg_v_y_point{sc[2]}", f"vg_v_z_point{sc[2]}"] for sc in included_sc], [])
     centers_inc = df[included_pos_cols].to_numpy().reshape(-1, 3)
-    values_inc = df[included_B_cols].to_numpy().reshape(-1, 3)
+    values_inc = df[included_field_cols].to_numpy().reshape(-1, 3)
+    if (centers is not None) and (values is not None):
+        centers_inc = centers
+        values_inc = values
     #pick epsilon
     "https://www.math.iit.edu/~fass/Dolomites.pdf?" #nearest neighbor method mentioned
     nbrs = NearestNeighbors(n_neighbors=2).fit(centers_inc)
@@ -109,10 +119,11 @@ def RBF_missing_data(df, sc_names, missing_sc = None, eps_method = "neighbour", 
         dataset to properly make it effect the reconstruction quality
         """
         groups = np.tile(np.arange(len(included_sc)), len(df))
-        epsilon, sq = find_eps_LOSO(centers_inc, values_inc, groups, kernel, interpolator)
+        epsilon, sq = find_LOSO("eps", centers_inc, values_inc, groups, kernel, interpolator)
 
     else:
         raise ValueError("No valid epsilon method set!")
+    
     print(f"RBF epsilon (missing {missing_sc}) = {epsilon:.3g}")    
     
     #RBF interpolation
@@ -120,9 +131,9 @@ def RBF_missing_data(df, sc_names, missing_sc = None, eps_method = "neighbour", 
         centers_inc, values_inc,
         epsilon=epsilon,
         kernel = kernel,
-        smoothing=0.0,
+        smoothing = smoothing,
         degree = 1
     )
 
-    return rbf, included_pos_cols, included_B_cols, included_sc
+    return rbf, included_pos_cols, included_field_cols, included_sc
 
