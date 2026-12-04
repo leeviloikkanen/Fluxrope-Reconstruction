@@ -82,8 +82,8 @@ def find_LOSO(var, centers, values, groups, kernel, interpolator = RBFInterpolat
 
 #MAIN RBF reconstruction function 
 def RBF_missing_data(df, sc_names, field = "B", missing_sc = None, eps_method = "neighbour", 
-                     kernel = "multiquadric", interpolator = RBFInterpolator, smoothing = 1, find_smoothing = False
-                     , centers= None, values = None):
+                     kernel = "multiquadric", interpolator = RBFInterpolator, smoothing = 1, find_smoothing = False,
+                     centers= None, values = None, epsilon = None):
     #Modify to select only sc that aren't in missing_sc then just same things as below: 
 
     if missing_sc is None:
@@ -98,31 +98,34 @@ def RBF_missing_data(df, sc_names, field = "B", missing_sc = None, eps_method = 
         included_field_cols = sum([[f"vg_v_x_point{sc[2]}", f"vg_v_y_point{sc[2]}", f"vg_v_z_point{sc[2]}"] for sc in included_sc], [])
     centers_inc = df[included_pos_cols].to_numpy().reshape(-1, 3)
     values_inc = df[included_field_cols].to_numpy().reshape(-1, 3)
+
+     
     if (centers is not None) and (values is not None):
         centers_inc = centers
         values_inc = values
+
     #pick epsilon
     "https://www.math.iit.edu/~fass/Dolomites.pdf?" #nearest neighbor method mentioned
     nbrs = NearestNeighbors(n_neighbors=2).fit(centers_inc)
     dists, _ = nbrs.kneighbors(centers_inc)
-
-    if eps_method == "neighbour":
-        epsilon = np.median(dists[:, 1])
-        epsilon = 1/epsilon
-    elif eps_method == "LOOCV":
-        #This is very slow and seemingly choise of epsilon >1e-3 makes little difference 
-        #run once and the manually set found epsilon.
-        epsilon, _ = find_eps(centers_inc,values_inc, kernel, interpolator)
-    elif eps_method == "LOSO":
-        """
-        Leave one spacecraft out cross validation. remove a entire spacecraft
-        dataset to properly make it effect the reconstruction quality
-        """
-        groups = np.tile(np.arange(len(included_sc)), len(df))
-        epsilon, sq = find_LOSO("eps", centers_inc, values_inc, groups, kernel, interpolator)
-
-    else:
-        raise ValueError("No valid epsilon method set!")
+    if epsilon is None: 
+        if eps_method == "neighbour":
+            epsilon = np.median(dists[:, 1])
+            epsilon = 1/epsilon
+        elif eps_method == "LOOCV":
+            #This is very slow and seemingly choise of epsilon >1e-3 makes little difference 
+            #run once and the manually set found epsilon.
+            epsilon, _ = find_eps(centers_inc,values_inc, kernel, interpolator)
+        elif eps_method == "LOSO":
+            """
+            Leave one spacecraft out cross validation. remove a entire spacecraft
+            dataset to properly make it effect the reconstruction quality
+            """
+            groups = np.tile(np.arange(len(included_sc)), len(df))
+            epsilon, sq = find_LOSO("eps", centers_inc, values_inc, groups, kernel, interpolator)
+        
+        else:
+            raise ValueError("No valid epsilon method set!")
     
     print(f"RBF epsilon (missing {missing_sc}) = {epsilon:.3g}")    
     

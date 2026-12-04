@@ -104,7 +104,7 @@ class flow_type:
     
     #THESE ARE FLOW MOVING THE DATA POINTS ALONG WITH IT AND STRUCTURE ASSUMED TO BE STABLE
     
-    def steady_flow_velocity(self, t_ref = None, true_times = True):
+    def steady_flow_velocity(self, t_ref = None, true_times = False):
         
         if true_times:
             import sys
